@@ -1,7 +1,7 @@
 plugins { id("com.android.application") }
 android {
     namespace = "com.mika.browser"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.mika.browser"
         minSdk = 28
