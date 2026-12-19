@@ -69,12 +69,13 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var backButton: TextView
     private lateinit var forwardButton: TextView
-    private val theme get() = setting("theme", "AMOLED")
+    private val theme get() = setting("theme", "Aurora")
+    private val aurora get() = theme == "Aurora"
     private val glass get() = theme == "Liquid Glass"
     private val light get() = theme == "Clair"
     private val accent get() = setting("accent", 0xFFB5A2FF.toInt())
     private val fg get() = if (light) 0xFF202127.toInt() else Color.WHITE
-    private val bg get() = if (light) 0xFFF4F3F8.toInt() else if (theme == "Sombre") 0xFF1B1C23.toInt() else 0xFF08090D.toInt()
+    private val bg get() = if (light) 0xFFF4F3F8.toInt() else if (theme == "Sombre") 0xFF1B1C23.toInt() else if(aurora) 0xFF090B12.toInt() else Color.BLACK
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun alpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
     private fun surface(radius: Int = 24): GradientDrawable {
@@ -155,7 +156,7 @@ class MainActivity : Activity() {
             isFillViewport = true; isVerticalScrollBarEnabled = false
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, if(light)
                 intArrayOf(0xFFF9F7FF.toInt(), 0xFFEFEAFB.toInt(), 0xFFF8F9FC.toInt())
-                else intArrayOf(bg, if(glass) 0xFF24213C.toInt() else 0xFF151320.toInt(), bg))
+                else intArrayOf(bg, if(glass) 0xFF24213C.toInt() else if(aurora) 0xFF24243D.toInt() else if(theme == "AMOLED") Color.BLACK else 0xFF151320.toInt(), bg))
             visibility = View.GONE
         }
         val body = LinearLayout(this).apply {
@@ -166,11 +167,11 @@ class MainActivity : Activity() {
         fun append(v: View, h: Int = -2, top: Int = 0) {
             body.addView(v, LinearLayout.LayoutParams(-1, if(h < 0) h else dp(h)).apply { topMargin = dp(top) })
         }
-        append(text("M I K A   /   S P A C E", 11f).apply {
+        append(text("M I K A   /   A U R O R A", 11f).apply {
             gravity = Gravity.CENTER; letterSpacing = .12f; setTextColor(if(light) fg else accent)
         })
         orb = OrbitView(this, accent, light).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        append(orb, 168, 6)
+        append(orb, 184, 6)
         homeTitle = text("Internet, à toi.", 33f).apply {
             gravity = Gravity.CENTER; typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL); letterSpacing = -.045f
         }
@@ -360,6 +361,36 @@ class MainActivity : Activity() {
     private fun updateNav() { val t = tab() ?: return; backButton.alpha = if(t.getBoolean("back")) 1f else .4f; forwardButton.alpha = if(t.getBoolean("forward")) 1f else .4f; counter.text = NativeCore.call("count").toString() }
     private fun navigate(input: String) { val session = activeSession() ?: return; val url = NativeCore.resolve(input,setting("engine","DuckDuckGo")); root.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken,0); if (NativeCore.call("allowNavigation", "url" to url) == true) { if(url == "about:blank") { NativeCore.obj("location","id" to active,"url" to url); updateAddress() }; showHome(url == "about:blank", tab()?.optBoolean("private") == true); session.loadUri(url) } else Toast.makeText(this,"Adresse non autorisée",Toast.LENGTH_SHORT).show() }
     private fun closeTab(id: Int) { unload(id); NativeCore.obj("close","id" to id); attach(active) }
+    private fun reopenTab() {
+        val result = NativeCore.obj("reopen")
+        if(result.has("error")) Toast.makeText(this,result.getString("error"),Toast.LENGTH_SHORT).show()
+        else attach(active)
+    }
+    private fun closePrivateTabs() {
+        val items = snapshot.getJSONArray("tabs")
+        val ids = (0 until items.length()).map { items.getJSONObject(it) }.filter { it.getBoolean("private") }.map { it.getInt("id") }
+        ids.forEach { unload(it); NativeCore.obj("close","id" to it) }
+        attach(active)
+    }
+    private fun sharePage() {
+        val current = tab() ?: return
+        if(current.optBoolean("private")) return
+        val url = current.optString("url")
+        if(!url.startsWith("https://") || NativeCore.call("allowNavigation","url" to url) != true) return
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT,url)
+        }
+        startActivity(android.content.Intent.createChooser(intent,"Partager le lien"))
+    }
+    private fun copyPage() {
+        val current = tab() ?: return
+        if(current.optBoolean("private")) return
+        val url = current.optString("url")
+        if(!url.startsWith("https://") || NativeCore.call("allowNavigation","url" to url) != true) return
+        val clip = android.content.ClipData.newPlainText("Mika",url)
+        (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip)
+        Toast.makeText(this,"Lien copié",Toast.LENGTH_SHORT).show()
+    }
     private fun panel(title: String, subtitle: String, populate: (LinearLayout, android.app.Dialog) -> Unit) {
         val dialog = android.app.Dialog(this)
         val shell = LinearLayout(this).apply {
@@ -405,17 +436,39 @@ class MainActivity : Activity() {
         val items = (0 until array.length()).map { array.getJSONObject(it) }
         val inPrivate = tab()?.optBoolean("private") == true
         panel("Tes espaces","${items.size} onglet(s) · ${sessions.size} session(s) active(s)") { content,dialog ->
+            val filter = EditText(this).apply {
+                setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,155))
+                hint = "Rechercher un onglet"; setPadding(dp(16),0,dp(12),0)
+                background = tintSurface(18,alpha(fg,12)); imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            content.addView(filter,LinearLayout.LayoutParams(-1,dp(50)).apply { bottomMargin = dp(10) })
             panelRow(content,"＋","Nouvel onglet","Ouvrir un espace") { dialog.dismiss(); newTab(false) }
             panelRow(content,"◈","Navigation privée","Ouvrir un espace privé") { dialog.dismiss(); newTab(true) }
-            for(item in items) {
-                val id = item.getInt("id")
-                val secret = item.getBoolean("private")
-                val hidden = secret && !inPrivate
-                val title = if(hidden) "Onglet privé" else item.optString("title","Nouvel onglet")
-                val detail = if(hidden) "Contenu masqué" else if(item.getString("url") == "about:blank") "Accueil Mika" else item.getString("url")
-                panelRow(content,if(secret) "◈" else "□",title,detail,id==active) { dialog.dismiss(); attach(id) }
+            if(!inPrivate && ((NativeCore.call("closedCount") as? Number)?.toInt() ?: 0) > 0) panelRow(content,"↶","Restaurer un onglet","Session actuelle uniquement") { dialog.dismiss(); reopenTab() }
+            val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            content.addView(list)
+            fun populate(query: String) {
+                list.removeAllViews()
+                for(item in items) {
+                    val id = item.getInt("id")
+                    val secret = item.getBoolean("private")
+                    val hidden = secret && !inPrivate
+                    val title = if(hidden) "Onglet privé" else item.optString("title","Nouvel onglet")
+                    val detail = if(hidden) "Contenu masqué" else if(item.getString("url") == "about:blank") "Accueil Mika" else item.getString("url")
+                    if(!title.contains(query,true) && !detail.contains(query,true)) continue
+                    panelRow(list,if(secret) "◈" else "□",title,detail,id==active) { dialog.dismiss(); attach(id) }
+                }
+                if(list.childCount == 0) list.addView(text("Aucun résultat",14f).apply { setPadding(dp(12),dp(16),0,dp(16)) })
             }
+            populate("")
+            filter.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { populate(s?.toString()?.trim() ?: "") }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
             panelRow(content,"×","Fermer l’onglet actuel") { dialog.dismiss(); closeTab(active) }
+            if(items.any { it.getBoolean("private") }) panelRow(content,"◇","Fermer tous les onglets privés") { dialog.dismiss(); closePrivateTabs() }
         }
     }
     private fun showMenu() {
@@ -428,6 +481,10 @@ class MainActivity : Activity() {
             item("◈","uBlock Origin",blockerStatus) { blockerMenu() }
             item("＋","Ajouter aux favoris") { favorite() }
             item("☆","Favoris") { showUrls("favorites","Favoris") }
+            if(tab()?.optBoolean("private") == false && tab()?.optString("url")?.startsWith("https://") == true) {
+                item("↗","Partager le lien") { sharePage() }
+                item("▣","Copier le lien") { copyPage() }
+            }
             item("◷","Historique") { showUrls("history","Historique") }
             item("×","Effacer l’historique") { NativeCore.obj("clearHistory"); persist() }
             item("▤","Mémoire",memoryMode) { memoryMenu() }
@@ -461,7 +518,7 @@ class MainActivity : Activity() {
     override fun onLowMemory() { super.onLowMemory(); if(sessions.isNotEmpty()) enforceLimit(1) }
     private fun appearance() {
         AlertDialog.Builder(this).setTitle("Apparence").setItems(arrayOf("Thème : $theme", "Couleur d’accent", "Intensité du verre", "Position de la barre d’adresse", "Animations : ${if(prefs.getBoolean("motion",true)) "activées" else "désactivées"}")) { _,i -> when(i) {
-            0 -> { val themes = arrayOf("AMOLED","Sombre","Clair","Liquid Glass"); AlertDialog.Builder(this).setTitle("Thème").setSingleChoiceItems(themes, themes.indexOf(theme)) { d,n -> save("theme",themes[n]); d.dismiss(); buildUi() }.show() }
+            0 -> { val themes = arrayOf("Aurora","AMOLED","Sombre","Clair","Liquid Glass"); AlertDialog.Builder(this).setTitle("Thème").setSingleChoiceItems(themes, themes.indexOf(theme)) { d,n -> save("theme",themes[n]); d.dismiss(); buildUi() }.show() }
             1 -> { val input = EditText(this).apply { setSingleLine(true); setText(String.format("#%06X", accent and 0xFFFFFF)); hint = "#B5A2FF" }; AlertDialog.Builder(this).setTitle("Couleur HEX").setView(input).setPositiveButton("Appliquer") { _,_ -> try { require(input.text.toString().matches(Regex("#[0-9a-fA-F]{6}"))); save("accent",Color.parseColor(input.text.toString())); buildUi() } catch(e: IllegalArgumentException) { Toast.makeText(this,"Couleur invalide",Toast.LENGTH_SHORT).show() } }.setNegativeButton("Annuler",null).show() }
             2 -> { val seek = SeekBar(this).apply { max = 70; progress = setting("glassOpacity",60)-25 }; AlertDialog.Builder(this).setTitle("Intensité Liquid Glass").setView(seek).setPositiveButton("Appliquer") { _,_ -> save("glassOpacity",seek.progress+25); buildUi() }.setNegativeButton("Annuler",null).show() }
             3 -> AlertDialog.Builder(this).setTitle("Barre d’adresse").setItems(arrayOf("En haut","En bas")) { _,n -> save("bottom",n==1); buildUi() }.show()
@@ -487,7 +544,41 @@ class MainActivity : Activity() {
     }
     private fun blockerMenu() { AlertDialog.Builder(this).setTitle("uBlock Origin").setMessage("$blockerStatus. Autorisation en navigation privée : ${if(privateBlocker) "accordée" else "non confirmée"}. Le filtrage réel doit être testé.").setPositiveButton("Activer") { _,_ -> applyBlocker(true) }.setNegativeButton("Désactiver") { _,_ -> applyBlocker(false) }.setNeutralButton("Fermer",null).show() }
     private fun favorite() { val t = tab() ?: return; if(t.getBoolean("private") || !t.getString("url").startsWith("http")) return; NativeCore.obj("favorite"); persist(); Toast.makeText(this,"Favori ajouté",Toast.LENGTH_SHORT).show() }
-    private fun showUrls(key: String, title: String) { val a = NativeCore.array("urls","key" to key); val items = (0 until a.length()).map { a.getString(it) }; AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()) { _,i -> navigate(items[i]) }.setNegativeButton("Fermer",null).show() }
+    private fun showUrls(key: String, title: String) {
+        val a = NativeCore.array("urls","key" to key)
+        val items = (0 until a.length()).map { a.getString(it) }
+        panel(title,"${items.size} lien(s) · Stockage local") { content,dialog ->
+            if(items.isEmpty()) content.addView(text("Aucun lien enregistré",15f).apply { setPadding(dp(12),dp(18),0,dp(18)) })
+            val filter = EditText(this).apply {
+                setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,155))
+                hint = "Rechercher"; setPadding(dp(16),0,dp(12),0); background = tintSurface(18,alpha(fg,12))
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
+            if(items.isNotEmpty()) content.addView(filter,LinearLayout.LayoutParams(-1,dp(50)).apply { bottomMargin = dp(10) })
+            val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            content.addView(results)
+            fun fill(query: String) {
+                results.removeAllViews()
+                for(url in items.filter { it.contains(query,true) }) {
+                    val host = android.net.Uri.parse(url).host ?: url
+                    panelRow(results,"↗",host,url) {
+                        if(key != "favorites") { dialog.dismiss(); navigate(url) }
+                        else AlertDialog.Builder(this).setTitle(host).setItems(arrayOf("Ouvrir","Supprimer le favori")) { _,which ->
+                            dialog.dismiss()
+                            if(which == 0) navigate(url)
+                            else { NativeCore.obj("removeFavorite","url" to url); persist(); showUrls(key,title) }
+                        }.setNegativeButton("Annuler",null).show()
+                    }
+                }
+            }
+            fill("")
+            filter.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { fill(s?.toString()?.trim() ?: "") }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
+    }
     @Deprecated("Legacy system back callback") override fun onBackPressed() { if(tab()?.optBoolean("back") == true) activeSession()?.goBack() else super.onBackPressed() }
     override fun onDestroy() { detach(); val open = sessions.values.toList(); sessions.clear(); open.forEach { it.close() }; super.onDestroy() }
 }
