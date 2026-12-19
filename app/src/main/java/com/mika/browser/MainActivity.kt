@@ -162,7 +162,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
             setPadding(dp(18),dp(22),dp(18),dp(22))
         }
-        scroller.addView(body, ScrollView.LayoutParams(-1,-2))
+        scroller.addView(body, FrameLayout.LayoutParams(-1,-2))
         fun append(v: View, h: Int = -2, top: Int = 0) {
             body.addView(v, LinearLayout.LayoutParams(-1, if(h < 0) h else dp(h)).apply { topMargin = dp(top) })
         }
@@ -375,7 +375,7 @@ class MainActivity : Activity() {
         shell.addView(text(subtitle,13f).apply { setTextColor(alpha(fg,165)); setPadding(0,0,0,dp(14)) })
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         populate(content,dialog)
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(content,ScrollView.LayoutParams(-1,-2)) }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(content,FrameLayout.LayoutParams(-1,-2)) }
         val height = minOf(dp(420), (resources.displayMetrics.heightPixels*.48f).toInt())
         shell.addView(scroll,LinearLayout.LayoutParams(-1,height))
         dialog.setContentView(shell)
