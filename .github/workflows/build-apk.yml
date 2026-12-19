@@ -36,16 +36,18 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Rust and tests
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add aarch64-linux-android
           cargo test --manifest-path core/Cargo.toml
-          cargo install cargo-ndk --locked
+          cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build Rust library
         working-directory: core
-        run: cargo ndk -t arm64-v8a -p 28 -o ../app/src/main/jniLibs build --release
+        run: cargo ndk -t arm64-v8a -P 28 -o ../app/src/main/jniLibs build --release
       - name: Fetch official uBlock Origin
         run: python3 tools/prepare_ublock.py
       - name: Compile Android APK
