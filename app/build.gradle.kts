@@ -1,7 +1,7 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+plugins { id("com.android.application") }
 android {
     namespace = "com.mika.browser"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.mika.browser"
         minSdk = 28
@@ -11,9 +11,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = "17" }
 }
-dependencies { implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921") }
+dependencies { implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261214154921") }
 val verifyInputs by tasks.registering {
     doLast {
         require(file("src/main/assets/ublock/manifest.json").isFile) { "Run: python tools/prepare_ublock.py" }

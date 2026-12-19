@@ -7,7 +7,7 @@ Mika 0.3.0-alpha is an experimental ARM64 Android application. Its Rust core han
 
 ## Build
 
-Use JDK 17, Gradle 8.11.1, Android SDK 36, NDK 28.2.13676358, Python 3 and Rust. Set ANDROID_HOME and ANDROID_NDK_HOME. From the repository root:
+Use JDK 17, Gradle 9.4.1, Android SDK 37, NDK 28.2.13676358, Python 3 and Rust. Set ANDROID_HOME and ANDROID_NDK_HOME. From the repository root:
 
     python3 tools/prepare_ublock.py
     rustup target add aarch64-linux-android

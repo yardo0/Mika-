@@ -4,8 +4,12 @@ use url::Url;
 pub fn resolve(input: &str, engine: &str) -> String {
     let s = input.trim();
     if s.is_empty() { return "about:blank".to_owned(); }
-    if let Ok(u) = Url::parse(s) {
-        if matches!(u.scheme(), "https" | "http") && u.host_str().is_some() { return u.to_string(); }
+    if let Ok(mut u) = Url::parse(s) {
+        if matches!(u.scheme(), "https" | "http") && u.host_str().is_some() {
+            if !u.username().is_empty() || u.password().is_some() { return "about:blank".to_owned(); }
+            if u.scheme() == "http" && u.set_scheme("https").is_err() { return "about:blank".to_owned(); }
+            return u.to_string();
+        }
     }
     if !s.contains(char::is_whitespace) && !s.contains("://") {
         if let Ok(u) = Url::parse(&format!("https://{s}")) {
@@ -29,6 +33,8 @@ mod tests {
     #[test] fn domain() { assert_eq!(resolve("example.com", "Google"), "https://example.com/"); }
     #[test] fn query() { assert_eq!(resolve("mika browser", "Brave"), "https://search.brave.com/search?q=mika+browser"); }
     #[test] fn unsafe_scheme() { assert!(resolve("javascript:alert(1)", "Google").starts_with("https://www.google.com/search?")); }
+    #[test] fn https_upgrade() { assert_eq!(resolve("http://example.com/a", "Google"), "https://example.com/a"); }
+    #[test] fn reject_credentials() { assert_eq!(resolve("https://user:password@example.com", "Google"), "about:blank"); }
     #[test] fn https() { assert_eq!(resolve("https://example.com/a", "Google"), "https://example.com/a"); }
 }
 

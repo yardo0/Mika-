@@ -94,9 +94,10 @@ class MainActivity : Activity() {
         val page = FrameLayout(this).apply { background = surface(20); clipToOutline = true; addView(web, FrameLayout.LayoutParams(-1,-1)) }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = surface(26); setPadding(dp(8),dp(8),dp(8),dp(6)) }
         address = EditText(this).apply {
-            setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,145)); hint = "Rechercher ou saisir une URL"; setPadding(dp(16),0,dp(12),0); background = surface(20); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING; setSelectAllOnFocus(true)
+            setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,145)); hint = "Rechercher ou saisir une URL"; setPadding(dp(16),0,dp(12),0); background = surface(20); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; setSelectAllOnFocus(true)
             setOnEditorActionListener { _, action, event -> if (action == EditorInfo.IME_ACTION_GO || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { navigate(text.toString()); true } else false }
         }
+        address.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) updateAddress() }
         controls.addView(address, LinearLayout.LayoutParams(-1,dp(48)))
         val nav = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0,dp(6),0,0) }
         fun add(v: View) { nav.addView(v, LinearLayout.LayoutParams(0,dp(44),1f).apply { setMargins(dp(2),0,dp(2),0) }) }
@@ -126,6 +127,8 @@ class MainActivity : Activity() {
         val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(t.getBoolean("private")).useTrackingProtection(true).build())
         sessions[id] = session
         session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onAndroidPermissionsRequest(session: GeckoSession, permissions: Array<out String>?, callback: GeckoSession.PermissionDelegate.Callback) { callback.reject() }
+            override fun onMediaPermissionRequest(session: GeckoSession, uri: String, video: Array<out GeckoSession.PermissionDelegate.MediaSource>?, audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?, callback: GeckoSession.PermissionDelegate.MediaCallback) { callback.reject() }
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> =
                 GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
         }
@@ -144,8 +147,8 @@ class MainActivity : Activity() {
             }
             override fun onLocationChange(session: GeckoSession, url: String?, perms: List<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
                 if(sessions[id] !== session) return
-                // Gecko can report about:blank during reopening; don't overwrite the saved address.
-                if(url.isNullOrBlank() || url == "about:blank") return
+                // Show the actual committed location, including blank pages.
+                if(url.isNullOrBlank()) return
                 NativeCore.obj("location","id" to id,"url" to url)
                 if(!t.getBoolean("private") && setting("saveHistory",false)) persist()
                 if(id == active && !address.hasFocus()) updateAddress()
@@ -183,7 +186,7 @@ class MainActivity : Activity() {
         if(fresh) session.loadUri(if (NativeCore.call("allowNavigation", "url" to savedUrl) == true) savedUrl else "about:blank")
         updateAddress(); updateNav(); root.requestFocus()
     }
-    private fun updateAddress() { val t = tab() ?: return; val url = t.getString("url"); address.setText(if(url == "about:blank") "" else url); address.hint = if(t.getBoolean("private")) "Navigation privée" else "Rechercher ou saisir une URL" }
+    private fun updateAddress() { val t = tab() ?: return; val url = t.getString("url"); address.setText(if(url == "about:blank") "" else url); window.setFlags(if(t.getBoolean("private")) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE); address.hint = if(t.getBoolean("private")) "Navigation privée" else "Rechercher ou saisir une URL" }
     private fun updateNav() { val t = tab() ?: return; backButton.alpha = if(t.getBoolean("back")) 1f else .4f; forwardButton.alpha = if(t.getBoolean("forward")) 1f else .4f; counter.text = NativeCore.call("count").toString() }
     private fun navigate(input: String) { val session = activeSession() ?: return; val url = NativeCore.resolve(input,setting("engine","DuckDuckGo")); root.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken,0); if(url == "about:blank") { NativeCore.obj("location","id" to active,"url" to url); updateAddress() }; if (NativeCore.call("allowNavigation", "url" to url) == true) session.loadUri(url) else Toast.makeText(this,"Adresse non autorisée",Toast.LENGTH_SHORT).show() }
     private fun closeTab(id: Int) { unload(id); NativeCore.obj("close","id" to id); attach(active) }

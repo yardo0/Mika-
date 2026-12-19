@@ -74,7 +74,7 @@ impl Browser {
 }
 fn allowed_navigation(s: &str) -> bool {
     if s == "about:blank" { return true; }
-    url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())
+    url::Url::parse(s).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some() && u.username().is_empty() && u.password().is_none())
 }
 fn web_url(s: &str) -> bool { url::Url::parse(s).is_ok_and(|u| matches!(u.scheme(),"http"|"https") && u.host_str().is_some()) }
 fn insert(list: &mut Vec<String>, value: String, max: usize) { list.retain(|s| s != &value); list.insert(0,value); list.truncate(max); }
@@ -88,7 +88,7 @@ mod tests {
     use super::*;
     #[test] fn lru_keeps_active_and_reserves_slot() { let mut b = Browser::default(); b.add(false); b.add(false); b.add(false); assert_eq!(b.evict(&[1,2],1),vec![1,2]); assert_eq!(b.evict(&[1,2,3],2),vec![1]); b.select(1); assert_eq!(b.evict(&[1,2,3],1),vec![2,3]); }
     #[test] fn history_opt_in_and_erasure() { let mut b = Browser::default(); b.add(false); b.location(1,"https://example.org/a".into()); assert!(b.data.history.is_empty()); b.run(json!({"op":"set","key":"saveHistory","value":true})); b.location(1,"https://example.org/b".into()); assert_eq!(b.data.history.len(),1); b.run(json!({"op":"set","key":"saveHistory","value":false})); assert!(b.data.history.is_empty()); }
-    #[test] fn navigation_policy() { assert!(allowed_navigation("https://example.org")); assert!(allowed_navigation("about:blank")); for u in ["file:///etc/passwd","javascript:alert(1)","intent://test","data:text/html,x","https://user:pass@example.org"] { assert!(!allowed_navigation(u)); } }
+    #[test] fn navigation_policy() { assert!(allowed_navigation("https://example.org")); assert!(allowed_navigation("about:blank")); for u in ["http://example.org", "file:///etc/passwd","javascript:alert(1)","intent://test","data:text/html,x","https://user:pass@example.org"] { assert!(!allowed_navigation(u)); } }
     #[test] fn private_not_saved() { let mut b = Browser::default(); b.add(true); b.run(json!({"op":"set","key":"saveHistory","value":true})); b.location(1,"https://private.example".into()); b.run(json!({"op":"favorite"})); assert!(b.data.history.is_empty()); assert!(b.data.favorites.is_empty()); assert!(!serde_json::to_string(&b.data).unwrap().contains("private.example")); }
     #[test] fn history_bounded_and_deduplicated() { let mut b = Browser::default(); b.add(false); b.run(json!({"op":"set","key":"saveHistory","value":true})); for i in 0..250 { b.location(1,format!("https://example.org/{i}")); } b.location(1,"https://example.org/249".into()); assert_eq!(b.data.history.len(),200); assert_eq!(b.data.history[0],"https://example.org/249"); }
     #[test] fn close_selects_recent() { let mut b = Browser::default(); b.add(false); b.add(false); b.add(false); b.select(1); b.close(1); assert_eq!(b.active,Some(3)); }
