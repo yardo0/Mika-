@@ -113,7 +113,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8),0,dp(2),dp(8)) }
         header.addView(text("mika.", 25f).apply {
             setTextColor(fg); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); letterSpacing = -.06f
-            contentDescription = "Accueil Mika"; isFocusable = true; setOnClickListener { navigate("about:blank") }
+            contentDescription = "Accueil Mika"; isFocusable = true; setOnClickListener { navigate("") }
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
         status = text(blockerStatus, 11f).apply {
             gravity = Gravity.CENTER; maxLines = 1; contentDescription = "État uBlock Origin"
@@ -360,15 +360,79 @@ class MainActivity : Activity() {
     private fun updateNav() { val t = tab() ?: return; backButton.alpha = if(t.getBoolean("back")) 1f else .4f; forwardButton.alpha = if(t.getBoolean("forward")) 1f else .4f; counter.text = NativeCore.call("count").toString() }
     private fun navigate(input: String) { val session = activeSession() ?: return; val url = NativeCore.resolve(input,setting("engine","DuckDuckGo")); root.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken,0); if (NativeCore.call("allowNavigation", "url" to url) == true) { if(url == "about:blank") { NativeCore.obj("location","id" to active,"url" to url); updateAddress() }; showHome(url == "about:blank", tab()?.optBoolean("private") == true); session.loadUri(url) } else Toast.makeText(this,"Adresse non autorisée",Toast.LENGTH_SHORT).show() }
     private fun closeTab(id: Int) { unload(id); NativeCore.obj("close","id" to id); attach(active) }
+    private fun panel(title: String, subtitle: String, populate: (LinearLayout, android.app.Dialog) -> Unit) {
+        val dialog = android.app.Dialog(this)
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18),dp(12),dp(18),dp(18))
+            background = tintSurface(30,if(light) 0xFFF9F7FC.toInt() else 0xFF191923.toInt(),alpha(accent,65))
+        }
+        val handle = View(this).apply { background = tintSurface(4,alpha(fg,95),Color.TRANSPARENT) }
+        shell.addView(handle,LinearLayout.LayoutParams(dp(34),dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) })
+        val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(text(title,26f).apply { typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL); letterSpacing = -.035f },LinearLayout.LayoutParams(0,dp(46),1f))
+        heading.addView(button("×","Fermer") { dialog.dismiss() },LinearLayout.LayoutParams(dp(44),dp(44)))
+        shell.addView(heading)
+        shell.addView(text(subtitle,13f).apply { setTextColor(alpha(fg,165)); setPadding(0,0,0,dp(14)) })
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        populate(content,dialog)
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(content,ScrollView.LayoutParams(-1,-2)) }
+        val height = minOf(dp(420), (resources.displayMetrics.heightPixels*.48f).toInt())
+        shell.addView(scroll,LinearLayout.LayoutParams(-1,height))
+        dialog.setContentView(shell)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        // Dialogs have their own window: keep private-tab content out of screenshots.
+        if(tab()?.optBoolean("private") == true) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(dp(180)),-2)
+        dialog.window?.setGravity(Gravity.BOTTOM)
+    }
+    private fun panelRow(parent: LinearLayout, symbol: String, title: String, detail: String = "", selected: Boolean = false, action: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12),dp(9),dp(12),dp(9))
+            background = ripple(tintSurface(18,alpha(if(selected) accent else fg,if(selected) 35 else 9),alpha(if(selected) accent else fg,if(selected) 125 else 15)),18)
+            isFocusable = true; contentDescription = if(detail.isEmpty()) title else "$title, $detail"; setOnClickListener { action() }
+        }
+        row.addView(text(symbol,23f).apply { gravity = Gravity.CENTER; setTextColor(if(light) fg else accent) },LinearLayout.LayoutParams(dp(40),dp(42)))
+        val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8),0,dp(8),0) }
+        labels.addView(text(title,15f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        if(detail.isNotEmpty()) labels.addView(text(detail,12f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(alpha(fg,155)) })
+        row.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(text(if(selected) "●" else "›",16f).apply { gravity = Gravity.CENTER; setTextColor(if(selected) accent else alpha(fg,155)) },LinearLayout.LayoutParams(dp(20),dp(40)))
+        parent.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(7) })
+    }
     private fun showTabs() {
-        val state = snapshot; val array = state.getJSONArray("tabs"); val items = (0 until array.length()).map { array.getJSONObject(it) }
-        val labels = items.map { (if(it.getBoolean("private")) "Privé · " else "") + (if(sessions.containsKey(it.getInt("id"))) "" else "En veille · ") + it.getString("title") + "\n" + it.getString("url") }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Onglets · ${items.size}").setSingleChoiceItems(labels, items.indexOfFirst { it.getInt("id") == active }) { d,i -> attach(items[i].getInt("id")); d.dismiss() }.setPositiveButton("Nouvel onglet") { _,_ -> newTab(false) }.setNeutralButton("Privé") { _,_ -> newTab(true) }.setNegativeButton("Fermer l’actuel") { _,_ -> closeTab(active) }.show()
+        val array = snapshot.getJSONArray("tabs")
+        val items = (0 until array.length()).map { array.getJSONObject(it) }
+        val inPrivate = tab()?.optBoolean("private") == true
+        panel("Tes espaces","${items.size} onglet(s) · ${sessions.size} session(s) active(s)") { content,dialog ->
+            panelRow(content,"＋","Nouvel onglet","Ouvrir un espace") { dialog.dismiss(); newTab(false) }
+            panelRow(content,"◈","Navigation privée","Ouvrir un espace privé") { dialog.dismiss(); newTab(true) }
+            for(item in items) {
+                val id = item.getInt("id")
+                val secret = item.getBoolean("private")
+                val hidden = secret && !inPrivate
+                val title = if(hidden) "Onglet privé" else item.optString("title","Nouvel onglet")
+                val detail = if(hidden) "Contenu masqué" else if(item.getString("url") == "about:blank") "Accueil Mika" else item.getString("url")
+                panelRow(content,if(secret) "◈" else "□",title,detail,id==active) { dialog.dismiss(); attach(id) }
+            }
+            panelRow(content,"×","Fermer l’onglet actuel") { dialog.dismiss(); closeTab(active) }
+        }
     }
     private fun showMenu() {
-        AlertDialog.Builder(this).setTitle("Mika").setItems(arrayOf("Apparence", "Moteur de recherche", "uBlock Origin · $blockerStatus", "Ajouter aux favoris", "Favoris", "Historique", "Effacer l’historique", "Mémoire · $memoryMode", "Confidentialité et sécurité")) { _,i -> when(i) {
-            0 -> appearance(); 1 -> chooseEngine(); 2 -> blockerMenu(); 3 -> favorite(); 4 -> showUrls("favorites", "Favoris"); 5 -> showUrls("history","Historique"); 6 -> { NativeCore.obj("clearHistory"); persist() }; 7 -> memoryMenu(); 8 -> privacyMenu()
-        } }.show()
+        panel("Mika","Ton navigateur, tes réglages") { content,dialog ->
+            fun item(icon: String,label: String,detail: String = "",action: () -> Unit) {
+                panelRow(content,icon,label,detail) { dialog.dismiss(); action() }
+            }
+            item("✳","Apparence",theme) { appearance() }
+            item("⌕","Moteur de recherche",setting("engine","DuckDuckGo")) { chooseEngine() }
+            item("◈","uBlock Origin",blockerStatus) { blockerMenu() }
+            item("＋","Ajouter aux favoris") { favorite() }
+            item("☆","Favoris") { showUrls("favorites","Favoris") }
+            item("◷","Historique") { showUrls("history","Historique") }
+            item("×","Effacer l’historique") { NativeCore.obj("clearHistory"); persist() }
+            item("▤","Mémoire",memoryMode) { memoryMenu() }
+            item("◇","Confidentialité et sécurité") { privacyMenu() }
+        }
     }
     private fun privacyMenu() {
         val history = setting("saveHistory",false)
