@@ -4,6 +4,17 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.animation.ValueAnimator
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.content.Context
 import android.app.ActivityManager
@@ -45,6 +56,13 @@ class MainActivity : Activity() {
     private var privateBlocker = false
     private var blockerStatus = "Initialisation…"
     private lateinit var root: LinearLayout
+    private lateinit var home: ScrollView
+    private lateinit var orb: OrbitView
+    private lateinit var homeTitle: TextView
+    private lateinit var homeSubtitle: TextView
+    private lateinit var homeActions: LinearLayout
+    private var homePrivate: Boolean? = null
+    private val motion get() = prefs.getBoolean("motion", true) && memoryMode != "Léger" && ValueAnimator.areAnimatorsEnabled()
     private lateinit var web: GeckoView
     private lateinit var address: EditText
     private lateinit var counter: TextView
@@ -65,9 +83,14 @@ class MainActivity : Activity() {
             cornerRadius = dp(radius).toFloat(); setStroke(dp(1), if (glass) alpha(Color.WHITE, 76) else alpha(fg, 18))
         }
     }
+    private fun tintSurface(radius: Int, color: Int, stroke: Int = alpha(fg, 24)) = GradientDrawable().apply {
+        cornerRadius = dp(radius).toFloat(); setColor(color); setStroke(dp(1), stroke)
+    }
+    private fun ripple(content: Drawable, radius: Int): RippleDrawable = RippleDrawable(
+        ColorStateList.valueOf(alpha(accent, 45)), content, tintSurface(radius, Color.WHITE, Color.TRANSPARENT))
     private fun text(s: String, size: Float = 16f) = TextView(this).apply { text = s; textSize = size; setTextColor(fg); gravity = Gravity.CENTER_VERTICAL }
     private fun button(s: String, desc: String, action: () -> Unit) = text(s, 20f).apply {
-        gravity = Gravity.CENTER; contentDescription = desc; minWidth = dp(44); minHeight = dp(44); background = surface(18); setOnClickListener { action() }; isFocusable = true
+        gravity = Gravity.CENTER; contentDescription = desc; minWidth = dp(44); minHeight = dp(44); background = ripple(tintSurface(16, alpha(fg, if (light) 9 else 12), alpha(fg, 12)), 16); setOnClickListener { action() }; isFocusable = true
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,33 +100,47 @@ class MainActivity : Activity() {
         initBlocker()
     }
     private fun buildUi() {
+        if (::orb.isInitialized) orb.stopMotion()
         detach()
+        homePrivate = null
         root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(8));
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(4), dp(12), dp(10));
             background = if (glass) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF10141E.toInt(), alpha(accent, 255).let { Color.rgb(Color.red(it)/5,Color.green(it)/5,Color.blue(it)/4) }, 0xFF090A11.toInt())) else GradientDrawable().apply { setColor(bg) }
             fitsSystemWindows = true; isFocusableInTouchMode = true
         }
         window.statusBarColor = bg; window.navigationBarColor = bg
         window.decorView.systemUiVisibility = if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
-        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8),0,dp(8),dp(4)) }
-        header.addView(text("mika.", 25f).apply { setTextColor(if (light) fg else accent); setTypeface(null, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        status = text(blockerStatus, 11f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; maxLines = 1; contentDescription = "État uBlock Origin" }
-        header.addView(status, LinearLayout.LayoutParams(dp(145), dp(42)))
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8),0,dp(2),dp(8)) }
+        header.addView(text("mika.", 25f).apply {
+            setTextColor(fg); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); letterSpacing = -.06f
+            contentDescription = "Accueil Mika"; isFocusable = true; setOnClickListener { navigate("about:blank") }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        status = text(blockerStatus, 11f).apply {
+            gravity = Gravity.CENTER; maxLines = 1; contentDescription = "État uBlock Origin"
+            setPadding(dp(10),0,dp(10),0); background = ripple(tintSurface(20, alpha(accent, 20), alpha(accent, 60)),20)
+            isFocusable = true; setOnClickListener { blockerMenu() }
+        }
+        header.addView(status, LinearLayout.LayoutParams(dp(150), dp(36)))
         root.addView(header)
         web = GeckoView(this)
-        val page = FrameLayout(this).apply { background = surface(20); clipToOutline = true; addView(web, FrameLayout.LayoutParams(-1,-1)) }
+        home = createHome()
+        val page = FrameLayout(this).apply {
+            background = surface(22); clipToOutline = true
+            addView(web, FrameLayout.LayoutParams(-1,-1))
+            addView(home, FrameLayout.LayoutParams(-1,-1))
+        }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = surface(26); setPadding(dp(8),dp(8),dp(8),dp(6)) }
         address = EditText(this).apply {
-            setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,145)); hint = "Rechercher ou saisir une URL"; setPadding(dp(16),0,dp(12),0); background = surface(20); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; setSelectAllOnFocus(true)
+            setSingleLine(true); textSize = 15f; setTextColor(fg); setHintTextColor(alpha(fg,145)); hint = "Rechercher ou saisir une URL"; setPadding(dp(16),0,dp(12),0); background = tintSurface(20, alpha(fg, if (light) 9 else 14), alpha(accent, 60)); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; setSelectAllOnFocus(true)
             setOnEditorActionListener { _, action, event -> if (action == EditorInfo.IME_ACTION_GO || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) { navigate(text.toString()); true } else false }
         }
         address.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) updateAddress() }
         controls.addView(address, LinearLayout.LayoutParams(-1,dp(48)))
         val nav = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0,dp(6),0,0) }
         fun add(v: View) { nav.addView(v, LinearLayout.LayoutParams(0,dp(44),1f).apply { setMargins(dp(2),0,dp(2),0) }) }
-        backButton = button("‹", "Retour") { if(tab()?.optBoolean("back") == true) activeSession()?.goBack() }; add(backButton)
-        forwardButton = button("›", "Suivant") { if(tab()?.optBoolean("forward") == true) activeSession()?.goForward() }; add(forwardButton)
-        add(button("↻", "Actualiser") { activeSession()?.reload() })
+        backButton = button("←", "Retour") { if(tab()?.optBoolean("back") == true) activeSession()?.goBack() }; add(backButton)
+        forwardButton = button("→", "Suivant") { if(tab()?.optBoolean("forward") == true) activeSession()?.goForward() }; add(forwardButton)
+        add(button("⟳", "Actualiser") { activeSession()?.reload() })
         counter = button("1", "Onglets") { showTabs() }; add(counter)
         add(button("+", "Nouvel onglet") { newTab(false) })
         add(button("⋯", "Menu") { showMenu() })
@@ -113,6 +150,135 @@ class MainActivity : Activity() {
         setContentView(root)
         attach(active)
     }
+    private fun createHome(): ScrollView {
+        val scroller = ScrollView(this).apply {
+            isFillViewport = true; isVerticalScrollBarEnabled = false
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, if(light)
+                intArrayOf(0xFFF9F7FF.toInt(), 0xFFEFEAFB.toInt(), 0xFFF8F9FC.toInt())
+                else intArrayOf(bg, if(glass) 0xFF24213C.toInt() else 0xFF151320.toInt(), bg))
+            visibility = View.GONE
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            setPadding(dp(18),dp(22),dp(18),dp(22))
+        }
+        scroller.addView(body, ScrollView.LayoutParams(-1,-2))
+        fun append(v: View, h: Int = -2, top: Int = 0) {
+            body.addView(v, LinearLayout.LayoutParams(-1, if(h < 0) h else dp(h)).apply { topMargin = dp(top) })
+        }
+        append(text("M I K A   /   S P A C E", 11f).apply {
+            gravity = Gravity.CENTER; letterSpacing = .12f; setTextColor(if(light) fg else accent)
+        })
+        orb = OrbitView(this, accent, light).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        append(orb, 168, 6)
+        homeTitle = text("Internet, à toi.", 33f).apply {
+            gravity = Gravity.CENTER; typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL); letterSpacing = -.045f
+        }
+        append(homeTitle)
+        homeSubtitle = text("Un espace calme pour explorer le web.", 14f).apply {
+            gravity = Gravity.CENTER; setTextColor(alpha(fg, 170)); setPadding(0,0,0,dp(3))
+        }
+        append(homeSubtitle, -2, 8)
+        val search = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16),0,dp(16),0)
+            background = ripple(tintSurface(23, alpha(fg, if(light) 12 else 17), alpha(accent, 105)),23)
+            isFocusable = true; contentDescription = "Rechercher sur le web"
+            setOnClickListener {
+                address.requestFocus()
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        search.addView(text("⌕", 28f).apply { setTextColor(if(light) fg else accent) },LinearLayout.LayoutParams(dp(36),-1))
+        search.addView(text("Explorer le web", 16f),LinearLayout.LayoutParams(0,-1,1f))
+        search.addView(text("→", 21f).apply { gravity = Gravity.CENTER },LinearLayout.LayoutParams(dp(32),-1))
+        append(search, 58, 24)
+        homeActions = LinearLayout(this).apply { gravity = Gravity.CENTER; orientation = LinearLayout.HORIZONTAL }
+        append(homeActions, 76, 12)
+        append(text("Sans compte Mika · Historique facultatif", 11f).apply {
+            gravity = Gravity.CENTER; setTextColor(alpha(fg,150))
+        }, -2, 22)
+        return scroller
+    }
+    private fun homeCard(symbol: String, label: String, action: () -> Unit) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = ripple(tintSurface(18,alpha(fg,if(light) 10 else 13),alpha(fg,22)),18)
+            isFocusable = true; contentDescription = label; setOnClickListener { action() }
+        }
+        card.addView(text(symbol,24f).apply { gravity = Gravity.CENTER; setTextColor(if(light) fg else accent) })
+        card.addView(text(label,12f).apply { gravity = Gravity.CENTER; setPadding(0,dp(4),0,0) })
+        homeActions.addView(card,LinearLayout.LayoutParams(0,-1,1f).apply { setMargins(dp(3),0,dp(3),0) })
+    }
+    private fun showHome(show: Boolean, privateMode: Boolean = false) {
+        if(!::home.isInitialized) return
+        val entering = show && home.visibility != View.VISIBLE
+        if(show && homePrivate != privateMode) {
+            homePrivate = privateMode
+            homeTitle.text = if(privateMode) "Espace privé." else "Internet, à toi."
+            homeSubtitle.text = if(privateMode) "Les sites peuvent toujours voir ta connexion." else "Un espace calme pour explorer le web."
+            homeActions.removeAllViews()
+            if(privateMode) homeCard("＋","Normal") { newTab(false) }
+            else {
+                homeCard("☆","Favoris") { showUrls("favorites","Favoris") }
+                homeCard("◈","Privé") { newTab(true) }
+            }
+            homeCard("✳","Thème") { appearance() }
+        }
+        home.visibility = if(show) View.VISIBLE else View.GONE
+        web.visibility = if(show) View.INVISIBLE else View.VISIBLE
+        if(entering && motion) orb.startMotion() else if(!show) orb.stopMotion()
+    }
+    // Native, bounded 3D-style animation; no web content, external textures,
+    // network requests or endless animation loops. The static frame works in low-memory mode.
+    private class OrbitView(context: Context, private val accentColor: Int, private val isLight: Boolean) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val oval = RectF()
+        private var phase = 0f
+        private var animation: ValueAnimator? = null
+        private var sphere: RadialGradient? = null
+        private var halo: RadialGradient? = null
+        private var ring: LinearGradient? = null
+        private var radius = 0f
+        private fun a(c: Int, opacity: Int) = (c and 0xFFFFFF) or (opacity shl 24)
+        override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
+            radius = minOf(w,h) * .31f
+            if(radius <= 0) return
+            sphere = RadialGradient(-radius*.36f,-radius*.42f,radius*1.65f,
+                intArrayOf(Color.WHITE,accentColor,0xFF3B3268.toInt(),0xFF171226.toInt()),
+                floatArrayOf(0f,.26f,.68f,1f),Shader.TileMode.CLAMP)
+            halo = RadialGradient(0f,0f,radius*1.75f,intArrayOf(a(accentColor,if(isLight) 65 else 95),a(accentColor,0)),null,Shader.TileMode.CLAMP)
+            ring = LinearGradient(-radius*1.5f,0f,radius*1.5f,0f,
+                intArrayOf(a(accentColor,45),if(isLight) 0xFF7461A9.toInt() else 0xFFEBE5FF.toInt(),a(accentColor,65)),null,Shader.TileMode.CLAMP)
+        }
+        fun startMotion() {
+            stopMotion()
+            animation = ValueAnimator.ofFloat(0f,1f).apply {
+                duration = 2400; interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { phase = it.animatedValue as Float; invalidate() }; start()
+            }
+        }
+        fun stopMotion() { animation?.cancel(); animation = null }
+        override fun onDetachedFromWindow() { stopMotion(); super.onDetachedFromWindow() }
+        override fun onDraw(c: Canvas) {
+            super.onDraw(c)
+            if(radius <= 0) return
+            val r = radius
+            c.save(); c.translate(width/2f,height/2f)
+            paint.style = Paint.Style.FILL; paint.shader = halo; c.drawCircle(0f,0f,r*1.75f,paint)
+            paint.shader = sphere; c.drawCircle(0f,0f,r,paint)
+            paint.shader = null; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.2f*resources.displayMetrics.density
+            paint.color = a(Color.WHITE,125); c.drawCircle(0f,0f,r,paint)
+            for(i in 0..2) {
+                c.save(); c.rotate(-38f+i*57f+phase*24f)
+                oval.set(-r*1.55f,-r*(.31f+i*.06f),r*1.55f,r*(.31f+i*.06f))
+                paint.shader = ring; c.drawOval(oval,paint); c.restore()
+            }
+            paint.shader = null; paint.style = Paint.Style.FILL; paint.color = a(Color.WHITE,220)
+            c.drawCircle(r*1.18f,-r*.92f,r*.045f,paint)
+            c.restore()
+        }
+    }
+    override fun onPause() { if(::orb.isInitialized) orb.stopMotion(); super.onPause() }
     private fun detach() {
         if (attached) { web.releaseSession(); attached = false }
         attachedId = null
@@ -151,7 +317,10 @@ class MainActivity : Activity() {
                 if(url.isNullOrBlank()) return
                 NativeCore.obj("location","id" to id,"url" to url)
                 if(!t.getBoolean("private") && setting("saveHistory",false)) persist()
-                if(id == active && !address.hasFocus()) updateAddress()
+                if(id == active) {
+                    showHome(url == "about:blank", t.getBoolean("private"))
+                    if(!address.hasFocus()) updateAddress()
+                }
             }
         }
         session.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -184,11 +353,12 @@ class MainActivity : Activity() {
         web.setSession(session); attached = true; attachedId = id
         session.setActive(true); runtime.webExtensionController.setTabActive(session,true)
         if(fresh) session.loadUri(if (NativeCore.call("allowNavigation", "url" to savedUrl) == true) savedUrl else "about:blank")
+        showHome(savedUrl == "about:blank", requireNotNull(tab(id)).getBoolean("private"))
         updateAddress(); updateNav(); root.requestFocus()
     }
     private fun updateAddress() { val t = tab() ?: return; val url = t.getString("url"); address.setText(if(url == "about:blank") "" else url); window.setFlags(if(t.getBoolean("private")) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE); address.hint = if(t.getBoolean("private")) "Navigation privée" else "Rechercher ou saisir une URL" }
     private fun updateNav() { val t = tab() ?: return; backButton.alpha = if(t.getBoolean("back")) 1f else .4f; forwardButton.alpha = if(t.getBoolean("forward")) 1f else .4f; counter.text = NativeCore.call("count").toString() }
-    private fun navigate(input: String) { val session = activeSession() ?: return; val url = NativeCore.resolve(input,setting("engine","DuckDuckGo")); root.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken,0); if(url == "about:blank") { NativeCore.obj("location","id" to active,"url" to url); updateAddress() }; if (NativeCore.call("allowNavigation", "url" to url) == true) session.loadUri(url) else Toast.makeText(this,"Adresse non autorisée",Toast.LENGTH_SHORT).show() }
+    private fun navigate(input: String) { val session = activeSession() ?: return; val url = NativeCore.resolve(input,setting("engine","DuckDuckGo")); root.requestFocus(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(address.windowToken,0); if (NativeCore.call("allowNavigation", "url" to url) == true) { if(url == "about:blank") { NativeCore.obj("location","id" to active,"url" to url); updateAddress() }; showHome(url == "about:blank", tab()?.optBoolean("private") == true); session.loadUri(url) } else Toast.makeText(this,"Adresse non autorisée",Toast.LENGTH_SHORT).show() }
     private fun closeTab(id: Int) { unload(id); NativeCore.obj("close","id" to id); attach(active) }
     private fun showTabs() {
         val state = snapshot; val array = state.getJSONArray("tabs"); val items = (0 until array.length()).map { array.getJSONObject(it) }
@@ -226,11 +396,12 @@ class MainActivity : Activity() {
     override fun onTrimMemory(level: Int) { super.onTrimMemory(level); if(sessions.isNotEmpty() && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) enforceLimit(1) }
     override fun onLowMemory() { super.onLowMemory(); if(sessions.isNotEmpty()) enforceLimit(1) }
     private fun appearance() {
-        AlertDialog.Builder(this).setTitle("Apparence").setItems(arrayOf("Thème : $theme", "Couleur d’accent", "Intensité du verre", "Position de la barre d’adresse")) { _,i -> when(i) {
+        AlertDialog.Builder(this).setTitle("Apparence").setItems(arrayOf("Thème : $theme", "Couleur d’accent", "Intensité du verre", "Position de la barre d’adresse", "Animations : ${if(prefs.getBoolean("motion",true)) "activées" else "désactivées"}")) { _,i -> when(i) {
             0 -> { val themes = arrayOf("AMOLED","Sombre","Clair","Liquid Glass"); AlertDialog.Builder(this).setTitle("Thème").setSingleChoiceItems(themes, themes.indexOf(theme)) { d,n -> save("theme",themes[n]); d.dismiss(); buildUi() }.show() }
             1 -> { val input = EditText(this).apply { setSingleLine(true); setText(String.format("#%06X", accent and 0xFFFFFF)); hint = "#B5A2FF" }; AlertDialog.Builder(this).setTitle("Couleur HEX").setView(input).setPositiveButton("Appliquer") { _,_ -> try { require(input.text.toString().matches(Regex("#[0-9a-fA-F]{6}"))); save("accent",Color.parseColor(input.text.toString())); buildUi() } catch(e: IllegalArgumentException) { Toast.makeText(this,"Couleur invalide",Toast.LENGTH_SHORT).show() } }.setNegativeButton("Annuler",null).show() }
             2 -> { val seek = SeekBar(this).apply { max = 70; progress = setting("glassOpacity",60)-25 }; AlertDialog.Builder(this).setTitle("Intensité Liquid Glass").setView(seek).setPositiveButton("Appliquer") { _,_ -> save("glassOpacity",seek.progress+25); buildUi() }.setNegativeButton("Annuler",null).show() }
             3 -> AlertDialog.Builder(this).setTitle("Barre d’adresse").setItems(arrayOf("En haut","En bas")) { _,n -> save("bottom",n==1); buildUi() }.show()
+            4 -> AlertDialog.Builder(this).setTitle("Animations").setMessage("Les animations sont aussi désactivées en mode mémoire léger et si Android les désactive.").setPositiveButton("Activer") { _,_ -> prefs.edit().putBoolean("motion",true).apply(); buildUi() }.setNegativeButton("Désactiver") { _,_ -> prefs.edit().putBoolean("motion",false).apply(); buildUi() }.show()
         } }.show()
     }
     private fun chooseEngine() { val engines = arrayOf("DuckDuckGo","Google","Brave"); AlertDialog.Builder(this).setTitle("Recherche").setSingleChoiceItems(engines, engines.indexOf(setting("engine","DuckDuckGo"))) { d,n -> save("engine",engines[n]); d.dismiss() }.show() }
